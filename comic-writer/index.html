@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comic Script Writer</title>
+<meta name="description" content="Write comic scripts in the browser: pages, vertical divisions, panels, captions and sound effects. Saves human-readable .comicxml files and exports a PDF script.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect x=%222%22 y=%223%22 width=%2228%22 height=%2226%22 rx=%223%22 fill=%22%23fff%22 stroke=%22%23222%22 stroke-width=%222%22/%3E%3Cpath d=%22M16 3v26M2 16h14%22 stroke=%22%23222%22 stroke-width=%222%22/%3E%3Cpath d=%22M20 9h7v6h-4l-3 3z%22 fill=%22%23e67e22%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand"><a href="../" title="Back to the main site">Campbell Rae</a> / <strong>Comic Script Writer</strong> <span id="docname"></span></div>
+  <nav class="actions">
+    <button type="button" id="btn-new" title="New script">New</button>
+    <button type="button" id="btn-open" title="Open a .comicxml script (Ctrl+O)">File Open</button>
+    <button type="button" id="btn-save" title="Save (Ctrl+S)">File Save</button>
+    <button type="button" id="btn-saveas" title="Save under a new name (Ctrl+Shift+S)">File Save As</button>
+    <button type="button" id="btn-send" title="Share the .comicxml to Drive, email, chat… or download it">Share / Download</button>
+    <button type="button" id="btn-addpage">Add Page</button>
+    <button type="button" id="btn-pdf" title="Download the script as a PDF (Ctrl+E)">Export PDF</button>
+    <button type="button" id="btn-preview" title="Open the PDF in a new tab">Preview PDF</button>
+    <span class="sep"></span>
+    <button type="button" id="btn-undo" title="Undo (Ctrl+Z), last 10 actions">Undo</button>
+    <button type="button" id="btn-cast">Characters…</button>
+    <button type="button" id="btn-author">Author details…</button>
+    <button type="button" id="btn-help">Help</button>
+  </nav>
+  <div id="status" aria-live="polite"></div>
+</header>
+
+<div id="banner" hidden>
+  <span id="banner-text"></span>
+  <span class="banner-buttons">
+    <button type="button" id="banner-confirm">Confirm (Enter)</button>
+    <button type="button" id="banner-cancel">Cancel (Esc)</button>
+  </span>
+</div>
+
+<main id="desk"><div id="sheet"></div></main>
+
+<footer id="bottombar">
+  <button type="button" id="btn-prev" class="arrow" title="Previous page">◀</button>
+  <div class="layout">
+    <label><span class="long">vertical </span>divisions <input type="number" id="rows" min="1" max="8" value="2"></label>
+    <span class="rowpick">
+      <button type="button" id="row-up" title="Select the division above">▲</button>
+      <button type="button" id="row-down" title="Select the division below">▼</button>
+      <button type="button" id="slice-btn" title="Scroll to the selected division">slice 1</button>
+    </span>
+    <label><span class="long">vertical </span>slice divisions <input type="number" id="cols" min="1" max="6" value="2"></label>
+  </div>
+  <button type="button" id="btn-next" class="arrow" title="Next page">▶</button>
+</footer>
+
+<noscript><p class="noscript">Comic Script Writer needs JavaScript switched on.</p></noscript>
+<script src="vendor/jspdf.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
