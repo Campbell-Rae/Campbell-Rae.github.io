@@ -12,11 +12,18 @@
 'use strict';
 
 const APP_NAME = 'Comic Script Writer';
-const APP_VERSION = 'web 2026.12.01.2';
+const APP_VERSION = 'web 2026.12.01.3';
 const UNDO_LIMIT = 10;
 const MAX_ROWS = 8, MAX_COLS = 6;
 const SOUND_TYPES = ['Sound', 'Action', 'Text'];
 const CAPTION_STYLES = ['Speech', 'Thought'];
+// A "sound text" row is lettering placed straight in the panel (no bubble), with its own font.
+// Stored as <sound_text font="...">: a font family name or a font file (.ttf / .otf).
+const FONT_FILE_RE = /\.(ttf|otf|ttc|pfb)$/i;
+const COMMON_FONTS = ['Arial Black', 'Impact', 'Comic Sans MS', 'Verdana', 'Georgia', 'Trebuchet MS', 'Courier New',
+  'Bangers', 'Luckiest Guy', 'Permanent Marker', 'Anton', 'Bebas Neue', 'Komika Axis', 'BadaBoom BB'];
+const isFontFile = f => FONT_FILE_RE.test(String(f || '').trim());
+const fontLabel = f => { f = String(f || '').trim(); return isFontFile(f) ? f.split(/[\\/]/).pop() : f; };
 const RED = '#d90429', GREEN = '#2e9e44', ORANGE = '#e67e22', PLAIN = '#d6d6d6';
 const LS_AUTHORS = 'csw.authors.v1';
 const LS_DRAFT = 'csw.draft.v1';
@@ -59,7 +66,7 @@ function allPanels(page) {
 function captionNumbers(items) {
   const counts = new Map();
   return items.map(it => {
-    const key = it.kind + '\u0000' + (it.kind === 'caption' ? it.character : it.type);
+    const key = it.kind + '\u0000' + (it.kind === 'caption' ? it.character : (it.type || ''));
     const n = (counts.get(key) || 0) + 1;
     counts.set(key, n);
     return n;
@@ -178,9 +185,13 @@ function docToXml(d) {
       for (let c = 0; c < row.slices; c++) {
         const panel = row.panels[c];
         const nums = captionNumbers(panel.items);
-        const els = panel.items.map((it, j) => it.kind === 'caption'
-          ? node('caption', { number: String(nums[j]), character: it.character, style: it.style || 'speech' }, it.text)
-          : node('sound', { number: String(nums[j]), type: it.type }, it.text));
+        const els = panel.items.map((it, j) => {
+          if (it.kind === 'caption') {
+            return node('caption', { number: String(nums[j]), character: it.character, style: it.style || 'speech' }, it.text);
+          }
+          if (it.kind === 'sfx') return node('sound_text', { number: String(nums[j]), font: it.font || '' }, it.text);
+          return node('sound', { number: String(nums[j]), type: it.type }, it.text);
+        });
         // panel numbering restarts in every division
         panels.push(node('panel', { number: String(c + 1) }, null, [
           node('scene_description', {}, panel.scene), node('elements', {}, null, els)]));
@@ -214,6 +225,8 @@ function docFromXml(text) {
         if (who && !cast.includes(who)) cast.push(who);
         const style = (e.getAttribute('style') || 'speech').trim().toLowerCase() === 'thought' ? 'thought' : 'speech';
         items.push({ kind: 'caption', character: who, style, text: e.textContent || '' });
+      } else if (e.tagName === 'sound_text') {
+        items.push({ kind: 'sfx', font: e.getAttribute('font') || '', text: e.textContent || '' });
       } else if (e.tagName === 'sound') {
         items.push({ kind: 'sound', type: e.getAttribute('type') || SOUND_TYPES[0], text: e.textContent || '' });
       }
@@ -379,6 +392,9 @@ function buildPdf(title, issue, writer, pages) {
           let who = (it.character || '').toUpperCase() || '—';
           if (it.style === 'thought') who += ' (THOUGHT)';
           label = `${who} — CAPTION ${nums[j]}: `;
+        } else if (it.kind === 'sfx') {
+          const f = fontLabel(it.font);
+          label = `SOUND TEXT ${nums[j]}${f ? ` [${f}]` : ''}: `;
         } else {
           label = `${String(it.type).toUpperCase()} ${nums[j]}: `;
         }
@@ -760,6 +776,7 @@ function render() {
     sheet.append(div);
   }
   updateTitle();
+  refreshFontList();
   sheet.querySelectorAll('textarea').forEach(autoGrow);
   window.scrollTo(0, scrollY);
 }
@@ -785,24 +802,112 @@ function buildPanel(r, c, panel) {
       top.append(makeSelect(S.cast, it.character, e => changeItem(e, it, 'character')));
       top.append(h('span', { class: 'num', title: 'Caption number (automatic)' }, String(nums[j])));
       top.append(makeSelect(CAPTION_STYLES, it.style === 'thought' ? 'Thought' : 'Speech', e => changeItem(e, it, 'style')));
+    } else if (it.kind === 'sfx') {
+      // sound text: lettering placed in the panel with no bubble, in its own font
+      top.append(h('span', { class: 'sfx-label' }, 'SOUND TEXT'));
+      top.append(h('span', { class: 'num', title: 'Number (automatic)' }, String(nums[j])));
     } else {
       top.append(makeSelect(SOUND_TYPES, it.type, e => changeItem(e, it, 'type')));
       top.append(h('span', { class: 'num', title: 'Number (automatic)' }, String(nums[j])));
     }
     top.append(h('button', { type: 'button', class: 'del', title: 'Delete this row', onclick: () => removeItem(r, c, j) }, '×'));
-    const tx = textBox(it.text, 'item-text', v => { it.text = v; });
+    const tx = textBox(it.text, 'item-text' + (it.kind === 'sfx' ? ' sfx-text' : ''), v => { it.text = v; });
     tx.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); addItem(r, c, 'caption'); }
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); addItem(r, c, it.kind === 'sfx' ? 'sfx' : 'caption'); }
     });
-    sec.append(h('div', { class: 'item' }, top, tx, moveRow(r, c, 'item', j)));
+    const fontRow = it.kind === 'sfx' ? fontControls(it, tx) : null;
+    sec.append(h('div', { class: 'item' + (it.kind === 'sfx' ? ' sfx' : '') }, top, fontRow, tx, moveRow(r, c, 'item', j)));
   });
 
   sec.append(h('div', { class: 'add-buttons' },
     h('button', { type: 'button', onclick: () => addCharacter() }, '+ Character'),
     h('button', { type: 'button', onclick: () => addItem(r, c, 'caption') }, '+ Caption'),
     h('button', { type: 'button', onclick: () => addItem(r, c, 'thought') }, '+ Thought'),
-    h('button', { type: 'button', onclick: () => addItem(r, c, 'sound') }, '+ Sound / Action')));
+    h('button', { type: 'button', onclick: () => addItem(r, c, 'sound') }, '+ Sound / Action'),
+    h('button', { type: 'button', onclick: () => addItem(r, c, 'sfx') }, '+ Sound Text')));
   return sec;
+}
+
+/* ---------- sound text fonts ---------- */
+const loadedFontFiles = new Set();   // font files loaded this session (previewable)
+let systemFonts = [];                // filled from "My installed fonts" where the browser allows it
+
+function usedFonts() {
+  const set = new Set();
+  for (const pg of S.pages) for (const pn of allPanels(pg)) for (const it of pn.items) {
+    if (it.kind === 'sfx' && (it.font || '').trim()) set.add(it.font.trim());
+  }
+  return [...set].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+}
+function lastSfxFont() {
+  let last = '';
+  for (const pg of S.pages) for (const pn of allPanels(pg)) for (const it of pn.items) if (it.kind === 'sfx') last = it.font || '';
+  return last;
+}
+function refreshFontList() {
+  let dl = $('font-list');
+  if (!dl) { dl = h('datalist', { id: 'font-list' }); document.body.append(dl); }
+  const names = [...new Set([...usedFonts(), ...loadedFontFiles, ...COMMON_FONTS, ...systemFonts])];
+  dl.replaceChildren(...names.map(n => h('option', { value: n })));
+}
+const cssFamily = f => '"' + String(f).replace(/["\\]/g, '\\$&') + '"';
+/** Show the sound text in its font, when the browser has it (installed, or a font file loaded this session). */
+function previewFont(tx, font) {
+  font = String(font || '').trim();
+  tx.style.fontFamily = font ? `${cssFamily(font)}, ${cssFamily(fontLabel(font))}, system-ui, sans-serif` : '';
+}
+async function loadFontFile() {
+  const [file] = await pickFiles('.ttf,.otf,.ttc,font/ttf,font/otf');
+  if (!file) return null;
+  try {
+    const face = new FontFace(file.name, await file.arrayBuffer());
+    await face.load();
+    document.fonts.add(face);
+    loadedFontFiles.add(file.name);
+  } catch (ex) {
+    await info('Font file', `${file.name} could not be previewed here (${ex.message}). Its name is still saved with the script.`);
+  }
+  return file.name;
+}
+async function loadSystemFonts() {
+  if (typeof window.queryLocalFonts !== 'function') return false;
+  try {
+    const fonts = await window.queryLocalFonts();
+    systemFonts = [...new Set(fonts.map(f => f.family))].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+    refreshFontList();
+    return true;
+  } catch { return false; }
+}
+function fontControls(it, tx) {
+  const inp = h('input', { class: 'font-input', list: 'font-list', value: it.font || '', placeholder: '(default font)',
+    spellcheck: 'false', autocomplete: 'off', title: 'Type a font name, pick one from the list, or use … for a font file' });
+  inp.addEventListener('input', () => { it.font = inp.value.trim(); previewFont(tx, it.font); touch(); });
+  inp.addEventListener('change', refreshFontList);
+  previewFont(tx, it.font);
+  const more = h('button', {
+    type: 'button', title: 'Font file or installed fonts', onclick: async () => {
+      const canList = typeof window.queryLocalFonts === 'function';
+      const what = await modal('Sound text font', h('div', {},
+        h('p', {}, 'Type any font name in the box, or:'),
+        h('ul', { class: 'help' },
+          h('li', {}, 'Font file… — use a .ttf / .otf file (e.g. the one Blender will load). Its file name is saved with the script.'),
+          canList ? h('li', {}, 'My installed fonts — adds this computer’s fonts to the list (the browser asks first).') : null)),
+        [{ label: 'Cancel', value: null },
+          canList ? { label: 'My installed fonts', value: 'system' } : null,
+          { label: 'Font file…', value: 'file', cls: 'primary' }].filter(Boolean));
+      if (what === 'system') {
+        if (await loadSystemFonts()) { setStatus(`${systemFonts.length} installed fonts added to the list`); inp.focus(); }
+        else info('Installed fonts', 'This browser did not allow listing your installed fonts. You can still type a font name.');
+      } else if (what === 'file') {
+        const name = await loadFontFile();
+        if (!name) return;
+        pushUndo('choose font file');
+        it.font = name;
+        touch(); refreshFontList(); render();
+      }
+    },
+  }, '…');
+  return h('div', { class: 'font-row' }, h('label', {}, 'Font:', inp), more);
 }
 
 /** The 'Move  <  •  >' row after every scene description / caption / sound section. */
@@ -852,6 +957,7 @@ function describe(panel, kind, k) {
   if (!it) return null;
   const num = captionNumbers(panel.items)[k];
   if (it.kind === 'caption') return `${it.style === 'thought' ? 'thought' : 'caption'} ${num} (${it.character || 'no character'})`;
+  if (it.kind === 'sfx') return `sound text ${num}`;
   return `${it.type.toLowerCase()} ${num}`;
 }
 function updateBanner() {
@@ -1004,11 +1110,13 @@ async function addCharacter() {
 async function addItem(r, c, kind) {
   const panel = S.pages[S.current].rows[r].panels[c];
   if ((kind === 'caption' || kind === 'thought') && !S.cast.length && !(await addCharacter())) return;
-  pushUndo({ caption: 'add caption', thought: 'add thought' }[kind] || 'add sound / action');
+  pushUndo({ caption: 'add caption', thought: 'add thought', sfx: 'add sound text' }[kind] || 'add sound / action');
   if (kind === 'caption' || kind === 'thought') {
     const prev = panel.items.filter(i => i.kind === 'caption');
     const who = prev.length ? prev[prev.length - 1].character : S.cast[0];
     panel.items.push({ kind: 'caption', character: who, style: kind === 'thought' ? 'thought' : 'speech', text: '' });
+  } else if (kind === 'sfx') {  // start with the font of the most recent sound text in the script
+    panel.items.push({ kind: 'sfx', font: lastSfxFont(), text: '' });
   } else {
     panel.items.push({ kind: 'sound', type: SOUND_TYPES[0], text: '' });
   }
@@ -1334,6 +1442,7 @@ function showHelp() {
     h('ul', {},
       h('li', {}, 'Vertical divisions split the page into strips; ▲ ▼ pick a strip (orange) and “vertical slice divisions” sets how many panels it has.'),
       h('li', {}, 'Each panel has a scene description and numbered captions, thoughts and sound / action / text rows. Ctrl+Enter in a caption adds another.'),
+      h('li', {}, 'Sound Text is lettering placed straight in the panel with no bubble, in its own font: type a font name, pick one from the list, or use … to choose a font file (.ttf / .otf). It moves between panels like any other row.'),
       h('li', {}, 'Move: “<” and “>” move a section to the previous / next panel at once. “•” marks it red; pick the green destination with the arrow keys or “Move here”, then confirm.'),
       h('li', {}, 'Ctrl+Z undoes the last 10 actions. Ctrl+S saves, Ctrl+O opens, Ctrl+E exports the PDF.'),
       h('li', {}, 'Files are the same .comicxml format as the desktop program and the Blender add-on. In Chrome and Edge, Save writes straight back to the file; other browsers download a copy.'),
