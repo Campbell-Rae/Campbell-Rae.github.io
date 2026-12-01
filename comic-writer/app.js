@@ -12,7 +12,7 @@
 'use strict';
 
 const APP_NAME = 'Comic Script Writer';
-const APP_VERSION = 'web 2026.12.01.1';
+const APP_VERSION = 'web 2026.12.01.2';
 const UNDO_LIMIT = 10;
 const MAX_ROWS = 8, MAX_COLS = 6;
 const SOUND_TYPES = ['Sound', 'Action', 'Text'];
@@ -1140,7 +1140,7 @@ async function newDocument() {
 
 /* ---------- files ---------- */
 const canPick = () => typeof window.showOpenFilePicker === 'function' && typeof window.showSaveFilePicker === 'function';
-const PICKER_TYPES = [{ description: 'Comic script XML', accept: { 'application/xml': ['.comicxml', '.xml'] } }];
+const PICKER_TYPES = [{ description: 'Comic script XML', accept: { 'application/xml': ['.comicxml', '.xml'], 'text/plain': ['.txt'] } }];
 
 /** Pull in the author details a script refers to. Resolves to [key, writer] or null (cancelled). */
 async function resolveAuthor(d) {
@@ -1177,7 +1177,7 @@ async function openFile() {
       file = await handle.getFile();
     } catch (ex) { if (ex.name !== 'AbortError') info('Open failed', ex.message); return; }
   } else {
-    [file] = await pickFiles('.comicxml,.xml,application/xml,text/xml');
+    [file] = await pickFiles('.comicxml,.xml,.txt,application/xml,text/xml,text/plain');
     if (!file) return;
   }
   let d;
@@ -1250,6 +1250,62 @@ async function saveAs() {
   return true;
 }
 
+/* ---------- share / download a copy (phone → PC hand-off) ---------- */
+/** A File the browser is willing to share, or null. Android Chrome only shares some file
+ *  types, so if .comicxml is refused the same text is offered as "<name>.txt". */
+function shareableFile(name, xml) {
+  if (typeof navigator.canShare !== 'function' || typeof navigator.share !== 'function') return null;
+  const tries = [
+    new File([xml], name, { type: 'application/xml' }),
+    new File([xml], name, { type: 'text/xml' }),
+    new File([xml], name + '.txt', { type: 'text/plain' }),
+  ];
+  for (const f of tries) {
+    try { if (navigator.canShare({ files: [f] })) return f; } catch { /* try the next form */ }
+  }
+  return null;
+}
+
+async function sendScript() {
+  if (!needDoc()) return;
+  commitEdit();
+  let name = S.fileName && /\.(comicxml|xml)$/i.test(S.fileName) ? S.fileName : defaultName('.comicxml');
+  name = name.replace(/\.xml$/i, '.comicxml');
+  const xml = scriptXml();
+  const file = shareableFile(name, xml);
+  const renamed = file && file.name !== name;
+  const body = h('div', {},
+    h('p', {}, h('strong', {}, name)),
+    h('p', {}, file
+      ? 'Share sends it to Google Drive, email, a chat app or another device. Download saves it to this device’s Downloads folder.'
+      : 'This browser can’t share files directly, so Download saves it to your Downloads folder. From there you can move it to Drive, email it, and so on.'),
+    renamed ? h('p', { class: 'small' }, `This device only shares text files, so it will be shared as “${file.name}”. On your PC, rename it to “${name}” (remove .txt) if Blender’s file browser doesn’t list it. The contents are unchanged.`) : null,
+    h('p', { class: 'small' }, 'On your PC, open it in Comic Script Writer or load it into Blender. Your author file isn’t included — the PC already has it, or use Author details › Export.'));
+  const buttons = [{ label: 'Cancel', value: null }, { label: 'Download', value: 'download', cls: file ? '' : 'primary' }];
+  if (file) {
+    buttons.push({
+      label: 'Share…', cls: 'primary', action: async () => {
+        try {
+          await navigator.share({ files: [file], title: S.title.trim() || 'Comic script' });
+          return 'shared';
+        } catch (ex) {
+          if (ex.name === 'AbortError') return false;  // share sheet closed: keep the dialog open
+          await info('Sharing failed', `${ex.message}\n\nUse Download instead.`);
+          return false;
+        }
+      },
+    });
+  }
+  const what = await modal('Share or download the script', body, buttons);
+  if (what === 'download') {
+    download(name, xml, 'application/xml');
+    markSaved(name);
+  } else if (what === 'shared') {
+    markSaved(name);
+    setStatus(`Shared ${file.name}`);
+  }
+}
+
 function makePdf() {
   if (!needDoc()) return null;
   commitEdit();
@@ -1280,7 +1336,8 @@ function showHelp() {
       h('li', {}, 'Each panel has a scene description and numbered captions, thoughts and sound / action / text rows. Ctrl+Enter in a caption adds another.'),
       h('li', {}, 'Move: “<” and “>” move a section to the previous / next panel at once. “•” marks it red; pick the green destination with the arrow keys or “Move here”, then confirm.'),
       h('li', {}, 'Ctrl+Z undoes the last 10 actions. Ctrl+S saves, Ctrl+O opens, Ctrl+E exports the PDF.'),
-      h('li', {}, 'Files are the same .comicxml format as the desktop program. In Chrome and Edge, Save writes straight back to the file; other browsers download a copy.'),
+      h('li', {}, 'Files are the same .comicxml format as the desktop program and the Blender add-on. In Chrome and Edge, Save writes straight back to the file; other browsers download a copy.'),
+      h('li', {}, 'Share / Download sends the .comicxml to Google Drive, email, a chat app and so on, or saves it to Downloads — handy for writing on your phone and finishing on your PC. If the phone only allows text files, it is shared as “….comicxml.txt”: remove the .txt on your PC if a program filters by file type.'),
       h('li', {}, 'Unsaved work is kept in this browser and offered back next time you visit. Author identities stay in this browser — export them to use on another device.')),
     h('p', { class: 'small' }, `${APP_NAME} ${APP_VERSION}. PDF export uses jsPDF (MIT licence).`));
   modal('Help', body, [{ label: 'Close', value: null, cls: 'primary' }]);
@@ -1291,7 +1348,7 @@ function showHelp() {
  * ======================================================================== */
 function wire() {
   const on = (id, fn) => $(id).addEventListener('click', fn);
-  on('btn-new', newDocument); on('btn-open', openFile); on('btn-save', save); on('btn-saveas', saveAs);
+  on('btn-new', newDocument); on('btn-open', openFile); on('btn-save', save); on('btn-saveas', saveAs); on('btn-send', sendScript);
   on('btn-addpage', addPage); on('btn-pdf', exportPdf); on('btn-preview', previewPdf);
   on('btn-undo', undo); on('btn-cast', manageCast); on('btn-author', editWriter); on('btn-help', showHelp);
   on('btn-prev', () => go(-1)); on('btn-next', () => go(1));
